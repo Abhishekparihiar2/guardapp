@@ -1,0 +1,30 @@
+/* ALEXIOS Mobile — Forgot Password, Help Center, Report App Issue (support.js).
+   The sheet itself uses .apt-sheet* from patrol.css. */
+
+.asup-note { padding: 10px 12px; border-radius: 12px; font-family: "Inter", sans-serif; font-size: 13px; line-height: 1.45;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); color: rgba(255,255,255,.75); }
+.asup-note[data-kind="ok"] { background: rgba(16,185,129,.1); border-color: rgba(16,185,129,.3); color: #a7f3d0; }
+.asup-note[data-kind="error"] { background: rgba(239,68,68,.1); border-color: rgba(239,68,68,.32); color: #fecaca; }
+
+.asup-contact { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 14px;
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.asup-contact-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.asup-role { font-family: "DM Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 1.4px; text-transform: uppercase; color: rgba(255,255,255,.5); }
+.asup-name { font-family: "Inter", sans-serif; font-size: 14px; font-weight: 600; color: #fff; }
+.asup-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.asup-btn { padding: 7px 12px; border-radius: 10px; text-decoration: none; font-family: "Inter", sans-serif; font-size: 12px; font-weight: 700;
+  background: rgba(59,130,246,.18); border: 1px solid rgba(59,130,246,.45); color: #bfdbfe; }
+.asup-none { font-family: "Inter", sans-serif; font-size: 11px; color: rgba(255,255,255,.35); }
+
+.asup-report { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.asup-mine { display: flex; flex-direction: column; gap: 8px; }
+.asup-mine-label { margin-top: 6px; font-family: "DM Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 1.8px; color: rgba(255,255,255,.5); }
+.asup-issue { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; border-radius: 12px;
+  background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.08); }
+.asup-issue-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.asup-issue-title { font-family: "Inter", sans-serif; font-size: 13px; font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asup-issue-sub { font-family: "Inter", sans-serif; font-size: 11px; color: rgba(255,255,255,.45); }
+.asup-issue-status { flex-shrink: 0; padding: 3px 9px; border-radius: 999px; font-family: "DM Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 1.2px; text-transform: uppercase;
+  background: rgba(59,130,246,.12); border: 1px solid rgba(59,130,246,.35); color: #93c5fd; }
+.asup-issue-status[data-s="resolved"], .asup-issue-status[data-s="closed"] { background: rgba(16,185,129,.1); border-color: rgba(16,185,129,.3); color: #6ee7b7; }
+.asup-issue-status[data-s="pending"] { background: rgba(245,158,11,.1); border-color: rgba(245,158,11,.3); color: #fcd34d; }

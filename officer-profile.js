@@ -12,60 +12,19 @@
  *
  * The record is read-only — officers view, supervisors maintain.
  *
- * Backend: window.AlexiosOfficerProfile.configure({ useMock:false, apiBase:'…' })
- *          expects GET /api/me/profile -> the shape of MOCK_PROFILE below.
+ * Backend: GET /mobile/profile (through window.AlexiosMobile from clockin-gate.js)
+ *   { name, initials, officerId, title, dutyStatus, joined,
+ *     contact { workEmail, mobile, personalEmail }, personal { dateOfBirth, address },
+ *     emergency { name, relationship, phone }, record { primarySite, employmentType, supervisor } }
  * ========================================================================== */
 (function () {
   "use strict";
 
-  var CONFIG = {
-    useMock: true,
-    apiBase: "/api",
-    authToken: null
-  };
-
   /* ── Record ────────────────────────────────────────────────────────────── */
 
-  var MOCK_PROFILE = {
-    name: "Michael Lambros",
-    initials: "ML",
-    officerId: "OFF-1024",
-    title: "Security Officer",
-    dutyStatus: "ACTIVE DUTY",
-    joined: "2026-02-15",
-    contact: {
-      workEmail: "m.lambros@alexios-security.com",
-      mobile: "+1 (555) 202-0002",
-      personalEmail: "mlambros@fastmail.com"
-    },
-    personal: {
-      dateOfBirth: "1994-07-09",
-      address: "418 Kestrel Lane, Apt 6B\nDowntown Core, 90014"
-    },
-    emergency: {
-      name: "Elena Lambros",
-      relationship: "Spouse",
-      phone: "+1 (555) 202-0044"
-    },
-    record: {
-      primarySite: "Ritz-Carlton Tower B",
-      employmentType: "Full-time",
-      supervisor: "D. Okafor"
-    }
-  };
-
   function fetchProfile() {
-    if (CONFIG.useMock) {
-      return new Promise(function (r) {
-        setTimeout(function () { r(JSON.parse(JSON.stringify(MOCK_PROFILE))); }, 220);
-      });
-    }
-    var headers = {};
-    if (CONFIG.authToken) headers.Authorization = "Bearer " + CONFIG.authToken;
-    return fetch(CONFIG.apiBase + "/me/profile", { headers: headers }).then(function (res) {
-      if (!res.ok) throw new Error("Could not load your record (" + res.status + ")");
-      return res.json();
-    });
+    if (!window.AlexiosMobile) return Promise.reject(new Error("You are not signed in."));
+    return window.AlexiosMobile.api("/mobile/profile");
   }
 
   /* ── Helpers ───────────────────────────────────────────────────────────── */
@@ -185,12 +144,12 @@
     UI.body.appendChild(el("div", { class: "aop-id" }, [
       el("div", { class: "aop-avatar", text: p.initials || (p.name || "?").slice(0, 1) }),
       el("div", { class: "aop-name", text: p.name }),
-      el("div", { class: "aop-role", text: p.officerId + " · " + p.title }),
-      el("div", { class: "aop-duty" }, [
+      el("div", { class: "aop-role", text: [p.officerId, p.title].filter(Boolean).join(" · ") }),
+      el("div", { class: "aop-duty", "data-s": p.dutyStatus || "" }, [
         el("span", { class: "aop-dot" }),
         el("span", { text: p.dutyStatus || "" })
       ]),
-      el("div", { class: "aop-joined", text: "Joined " + longDate(p.joined) })
+      p.joined ? el("div", { class: "aop-joined", text: "Joined " + longDate(p.joined) }) : null
     ]));
 
     var c = p.contact || {}, pr = p.personal || {}, em = p.emergency || {}, rec = p.record || {};
@@ -282,9 +241,5 @@
     open();
   }, true);
 
-  window.AlexiosOfficerProfile = {
-    configure: function (opts) { Object.assign(CONFIG, opts || {}); return CONFIG; },
-    open: open,
-    config: CONFIG
-  };
+  window.AlexiosOfficerProfile = { open: open };
 })();

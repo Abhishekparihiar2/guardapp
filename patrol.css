@@ -60,3 +60,14 @@
 .apt-row-btns > button { flex: 1; }
 .apt-secondary { padding: 13px; border-radius: 13px; cursor: pointer; background: rgba(255,255,255,.05);
   border: 1px solid rgba(255,255,255,.1); color: rgba(255,255,255,.8); font-family: "Inter", sans-serif; font-weight: 600; }
+
+/* Day filter bar on the Tours / Tasks lists */
+.apt-daybar { display: flex; align-items: center; gap: 8px; }
+.apt-day-nav, .apt-day-label, .apt-day-now { height: 38px; border-radius: 11px; cursor: pointer;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); color: rgba(255,255,255,.85);
+  font-family: "Inter", sans-serif; font-weight: 600; }
+.apt-day-nav { width: 38px; flex-shrink: 0; font-size: 20px; line-height: 1; }
+.apt-day-label { position: relative; flex: 1; min-width: 0; font-size: 13px; overflow: hidden; }
+.apt-day-input { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
+.apt-day-now { flex-shrink: 0; padding: 0 12px; font-family: "DM Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 1.4px; }
+.apt-day-now[data-on="true"] { background: rgba(59,130,246,.18); border-color: rgba(59,130,246,.45); color: #bfdbfe; }

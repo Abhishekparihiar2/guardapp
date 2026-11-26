@@ -13,6 +13,9 @@
       3. Socket.IO (path /socket.io, auth.token)      → emit "subscribe" <channel>
       4. "event" { payload: { type, guard } }         → guard.location moves a marker,
                                                         guard.status adds / updates / removes one
+         "event" { payload: { type, sos } }           → sos.triggered / sos.location / sos.acknowledged /
+                                                        sos.resolved / sos.cancelled (snapshot: data.sos)
+      5. POST /api/v1/dashboard/sos/:id/acknowledge, POST /api/v1/dashboard/sos/:id/resolve { notes }
 
     Needs an account with the Dashboard module. Served by the guard app's dev server
     so /api and /socket.io are proxied to the API.
@@ -58,6 +61,23 @@
     .login button { width: 100%; margin-top: 16px; padding: 10px; }
     .error { margin-top: 12px; color: var(--danger); font-size: 13px; min-height: 18px; }
     .popup b { display: block; margin-bottom: 2px; }
+    /* SOS alerts: pinned above the guard list, newest first. */
+    .sos-card { padding: 12px 16px; border-bottom: 1px solid var(--line); background: rgba(220,38,38,.08); border-left: 4px solid var(--danger); }
+    .sos-card[data-status="active"] { animation: sos-flash 1.2s ease-in-out infinite; }
+    .sos-card[data-status="acknowledged"] { background: rgba(217,119,6,.08); border-left-color: var(--break); }
+    .sos-top { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--danger); }
+    .sos-card[data-status="acknowledged"] .sos-top { color: var(--break); }
+    .sos-tag { margin-left: auto; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+    .sos-sub { margin-top: 2px; color: var(--muted); font-size: 12px; }
+    .sos-actions { display: flex; gap: 6px; margin-top: 8px; }
+    .sos-actions input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; }
+    .sos-actions button { padding: 5px 10px; font-size: 12px; }
+    .sos-actions button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .sos-error { color: var(--danger); font-size: 12px; margin-top: 4px; }
+    .sos-pin { width: 22px; height: 22px; border-radius: 50%; background: var(--danger); border: 3px solid #fff; box-shadow: 0 0 0 0 rgba(220,38,38,.7); animation: sos-pulse 1.4s infinite; }
+    .sos-pin[data-status="acknowledged"] { background: var(--break); animation: none; }
+    @keyframes sos-flash { 50% { background: rgba(220,38,38,.2); } }
+    @keyframes sos-pulse { 70% { box-shadow: 0 0 0 16px rgba(220,38,38,0); } 100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); } }
     [hidden] { display: none !important; }
     @media (max-width: 760px) {
       main { grid-template-columns: 1fr; grid-template-rows: 40vh 1fr; }
@@ -89,6 +109,7 @@
 
   <main id="app" hidden>
     <aside>
+      <div id="sos"></div>
       <div class="summary" id="summary">Loading…</div>
       <div id="list"></div>
     </aside>
@@ -338,9 +359,143 @@
       });
     }
 
+    /* ── SOS alerts ──────────────────────────────────────────────────────── */
+
+    var alerts = new Map();     // sos id → open SOS (active / acknowledged)
+    var sosMarkers = new Map(); // sos id → Leaflet marker
+    var noteDrafts = new Map(); // sos id → unsent resolution note (cards redraw on every location update)
+    var baseTitle = document.title;
+    var titleTimer = null;
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    }
+
+    /** Short two-tone alarm; browsers may block sound until the page has been clicked once. */
+    function beep() {
+      try {
+        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        [0, 0.35].forEach(function (at, i) {
+          var o = ctx.createOscillator(), g = ctx.createGain();
+          o.frequency.value = i ? 660 : 880;
+          g.gain.value = 0.15;
+          o.connect(g); g.connect(ctx.destination);
+          o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.25);
+        });
+        setTimeout(function () { ctx.close(); }, 1200);
+      } catch (e) { /* no audio */ }
+    }
+
+    function flashTitle() {
+      var active = Array.from(alerts.values()).some(function (s) { return s.status === "active"; });
+      if (!active) { clearInterval(titleTimer); titleTimer = null; document.title = baseTitle; return; }
+      if (titleTimer) return;
+      var on = false;
+      titleTimer = setInterval(function () { on = !on; document.title = on ? "🚨 SOS — " + baseTitle : baseTitle; }, 1000);
+    }
+
+    function drawSosMarker(s) {
+      var m = sosMarkers.get(s.id);
+      if (!s.lastLocation) { if (m) { m.remove(); sosMarkers.delete(s.id); } return; }
+      var icon = L.divIcon({ className: "", html: '<div class="sos-pin" data-status="' + s.status + '"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
+      var ll = [s.lastLocation.lat, s.lastLocation.lng];
+      if (m) { m.setLatLng(ll); m.setIcon(icon); }
+      else {
+        m = L.marker(ll, { icon: icon, zIndexOffset: 1000 }).addTo(map);
+        sosMarkers.set(s.id, m);
+      }
+      m.bindPopup("<b>SOS · " + s.guard.name.replace(/</g, "&lt;") + "</b>" + s.situationLabel.replace(/</g, "&lt;") + "<br>" + s.site.name.replace(/</g, "&lt;"));
+    }
+
+    function sosAction(s, path, body, card) {
+      var buttons = card.querySelectorAll("button");
+      buttons.forEach(function (b) { b.disabled = true; });
+      var err = card.querySelector(".sos-error");
+      err.textContent = "";
+      api("/dashboard/sos/" + encodeURIComponent(s.id) + "/" + path, { method: "POST", body: JSON.stringify(body || {}) })
+        .then(function (res) { applySos("sos." + (path === "resolve" ? "resolved" : "acknowledged"), res.data); })
+        .catch(function (e) {
+          err.textContent = e.message;
+          buttons.forEach(function (b) { b.disabled = false; });
+        });
+    }
+
+    function renderSos() {
+      var box = $("sos");
+      // Keep the cursor in a note being typed while the card redraws.
+      var focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement : null;
+      var focusId = focused ? focused.closest(".sos-card").dataset.id : null;
+      box.textContent = "";
+      Array.from(alerts.values())
+        .sort(function (a, b) { return new Date(b.triggeredAt) - new Date(a.triggeredAt); })
+        .forEach(function (s) {
+          var card = el("div", "sos-card");
+          card.dataset.status = s.status;
+          card.dataset.id = s.id;
+          var top = el("div", "sos-top", "🚨 " + s.guard.name);
+          top.appendChild(el("span", "sos-tag", s.status === "active" ? "SOS" : "Acknowledged"));
+          card.appendChild(top);
+          card.appendChild(el("div", "sos-sub", s.situationLabel + " · " + s.site.name + " · " + ago(s.triggeredAt)));
+          if (!s.lastLocation) card.appendChild(el("div", "sos-sub", "No location shared"));
+          var actions = el("div", "sos-actions");
+          if (s.lastLocation) {
+            var locate = el("button", null, "Locate");
+            locate.addEventListener("click", function () { map.setView([s.lastLocation.lat, s.lastLocation.lng], 17); });
+            actions.appendChild(locate);
+          }
+          if (s.status === "active") {
+            var ack = el("button", "danger", "Acknowledge");
+            ack.addEventListener("click", function () { sosAction(s, "acknowledge", null, card); });
+            actions.appendChild(ack);
+          }
+          var notes = el("input");
+          notes.placeholder = "Resolution note";
+          notes.value = noteDrafts.get(s.id) || "";
+          notes.addEventListener("input", function () { noteDrafts.set(s.id, notes.value); });
+          var resolve = el("button", null, "Resolve");
+          resolve.addEventListener("click", function () { sosAction(s, "resolve", { notes: notes.value.trim() }, card); });
+          actions.appendChild(notes);
+          actions.appendChild(resolve);
+          card.appendChild(actions);
+          card.appendChild(el("div", "sos-error"));
+          box.appendChild(card);
+          if (focusId === s.id && focused && focused.tagName === "INPUT") {
+            notes.focus();
+            notes.setSelectionRange(notes.value.length, notes.value.length);
+          }
+        });
+      flashTitle();
+    }
+
+    function applySos(type, s) {
+      if (!s) return;
+      if (s.status === "resolved") {
+        alerts.delete(s.id);
+        noteDrafts.delete(s.id);
+        var m = sosMarkers.get(s.id);
+        if (m) { m.remove(); sosMarkers.delete(s.id); }
+      } else {
+        var isNew = !alerts.has(s.id);
+        alerts.set(s.id, s);
+        drawSosMarker(s);
+        if (type === "sos.triggered" && isNew) {
+          beep();
+          if (s.lastLocation) map.setView([s.lastLocation.lat, s.lastLocation.lng], 16);
+        }
+      }
+      renderSos();
+    }
+
     /* ── Live updates ────────────────────────────────────────────────────── */
 
     function apply(payload) {
+      if (payload && typeof payload.type === "string" && payload.type.indexOf("sos.") === 0) {
+        applySos(payload.type, payload.sos);
+        return;
+      }
       if (!payload || !payload.guard) return;
       var g = payload.guard;
       if (g.state !== "on_duty" && g.state !== "on_break") { removeGuard(g.employeeId); renderList(); return; }
@@ -362,6 +517,12 @@
         Array.from(guards.keys()).forEach(removeGuard);
         data.guards.forEach(function (g) { guards.set(g.employeeId, g); drawMarker(g); });
         renderList();
+        // Open SOS alerts (older backends send none).
+        alerts.clear();
+        sosMarkers.forEach(function (m) { m.remove(); });
+        sosMarkers.clear();
+        (data.sos || []).forEach(function (s) { alerts.set(s.id, s); drawSosMarker(s); });
+        renderSos();
         if (!fitted) fitAll();
         return data.channel;
       });
@@ -423,6 +584,7 @@
       if (!map) return;
       guards.forEach(drawMarker);
       renderList();
+      if (alerts.size) renderSos(); // keeps "2 min ago" current
     }, 15000);
 
     if (token) open();

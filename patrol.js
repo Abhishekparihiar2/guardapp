@@ -12,6 +12,7 @@
  * Backend:
  *   GET  /mobile/tours, /mobile/tours/:id      tours on my shifts + stop progress
  *   GET  /mobile/tasks, /mobile/tasks/:id      my tasks + subtask/checkpoint progress
+ *        both lists take ?date=YYYY-MM-DD for one day (‹ day › bar)
  *   POST /mobile/checkpoints/scan              NFC / QR scan (on duty only)
  *   POST /mobile/tasks/:id/items/:item/toggle  tick a subtask (on duty only)
  *   POST /mobile/tasks/:id/complete            complete (on duty, all done + scanned)
@@ -158,15 +159,72 @@
     }));
   }
 
+  /* ── Day filter ────────────────────────────────────────────────────────────
+   * Tours and Tasks lists take ?date=YYYY-MM-DD. `screen.day` null is the
+   * default view (current shifts / all open tasks), which sends no date.
+   * ------------------------------------------------------------------------ */
+
+  function isoDay(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function addDays(day, n) {
+    var p = day.split("-");
+    return isoDay(new Date(+p[0], p[1] - 1, +p[2] + n));
+  }
+
+  function withDay(path, day) { return day ? path + "?date=" + encodeURIComponent(day) : path; }
+
+  function dayLabel(day) {
+    var today = isoDay(new Date());
+    if (day === today) return "Today";
+    if (day === addDays(today, -1)) return "Yesterday";
+    if (day === addDays(today, 1)) return "Tomorrow";
+    var p = day.split("-");
+    return new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  }
+
+  /** ‹ day › bar with a native date picker and a NOW chip back to the default view. */
+  function dayBar(screen) {
+    var shown = screen.day || isoDay(new Date());
+    function go(day) { screen.day = day; show(); }
+    var picker = el("input", {
+      class: "apt-day-input", type: "date", value: shown, tabindex: "-1", "aria-hidden": "true",
+      onchange: function () { if (picker.value) go(picker.value); }
+    });
+    var label = el("button", {
+      class: "apt-day-label", type: "button", "aria-label": "Pick a day",
+      onclick: function () {
+        try { picker.showPicker(); } catch (e) { picker.focus(); picker.click(); }
+      }
+    }, [el("span", { text: screen.day ? dayLabel(screen.day) : "Current" }), picker]);
+    return el("div", { class: "apt-daybar" }, [
+      el("button", { class: "apt-day-nav", type: "button", "aria-label": "Previous day", text: "‹", onclick: function () { go(addDays(shown, -1)); } }),
+      label,
+      el("button", { class: "apt-day-nav", type: "button", "aria-label": "Next day", text: "›", onclick: function () { go(addDays(shown, 1)); } }),
+      el("button", { class: "apt-day-now", type: "button", "data-on": String(!screen.day), text: "NOW", onclick: function () { go(null); } })
+    ]);
+  }
+
+  function daySub(screen, fallback) {
+    return screen.day ? "FOR " + dayLabel(screen.day).toUpperCase() : fallback;
+  }
+
   /* ── Tours ─────────────────────────────────────────────────────────────── */
 
   function toursScreen() {
-    return {
+    var screen = {
       title: "PATROL TOURS",
       sub: "TOURS ON YOUR SHIFTS",
-      load: function () { return mobile().api("/mobile/tours"); },
+      day: null,
+      load: function () { return mobile().api(withDay("/mobile/tours", screen.day)); },
       render: function (body, foot, tours) {
-        if (!tours.length) { body.appendChild(el("div", { class: "acg-lead", text: "No tours are assigned to your shifts right now." })); return; }
+        UI.sub.textContent = daySub(screen, "TOURS ON YOUR SHIFTS");
+        body.insertBefore(dayBar(screen), body.firstChild);
+        if (!tours.length) {
+          body.appendChild(el("div", { class: "acg-lead", text: screen.day ? "No tours on your shifts that day." : "No tours are assigned to your shifts right now." }));
+          return;
+        }
         var list = el("div", { class: "apt-stack" });
         tours.forEach(function (tour) {
           var p = tour.progress;
@@ -191,6 +249,7 @@
         body.appendChild(list);
       }
     };
+    return screen;
   }
 
   function tourScreen(id) {
@@ -242,14 +301,22 @@
   /* ── Tasks ─────────────────────────────────────────────────────────────── */
 
   function tasksScreen() {
-    return {
+    var screen = {
       title: "TASKS",
       sub: "ASSIGNED TO YOU",
+      day: null,
       load: function () {
+        // Only the default view feeds the home tile's "N Pending" count.
+        if (screen.day) return mobile().api(withDay("/mobile/tasks", screen.day));
         return mobile().api("/mobile/tasks").then(setPending);
       },
       render: function (body, foot, tasks) {
-        if (!tasks.length) { body.appendChild(el("div", { class: "acg-lead", text: "You have no tasks right now." })); return; }
+        UI.sub.textContent = daySub(screen, "ASSIGNED TO YOU");
+        body.insertBefore(dayBar(screen), body.firstChild);
+        if (!tasks.length) {
+          body.appendChild(el("div", { class: "acg-lead", text: screen.day ? "No tasks for that day." : "You have no tasks right now." }));
+          return;
+        }
         var list = el("div", { class: "apt-stack" });
         tasks.forEach(function (task) {
           var p = task.progress;
@@ -276,6 +343,7 @@
         body.appendChild(list);
       }
     };
+    return screen;
   }
 
   function taskScreen(id) {
@@ -515,9 +583,18 @@
     if (node && node.textContent !== pendingText) node.textContent = pendingText;
   }
 
+  // The 1.5 s first fetch can run before sign-in; fetch once the tile is on screen instead.
+  var firstTryAt = 0;
+  function firstPending() {
+    if (Date.now() - firstTryAt < 10 * 1000 || !pendingValueNode()) return;
+    firstTryAt = Date.now();
+    refreshPending();
+  }
+
   var paintQueued = false;
   new MutationObserver(function () {
-    if (paintQueued || !pendingText) return;
+    if (!pendingText) { firstPending(); return; }
+    if (paintQueued) return;
     paintQueued = true;
     requestAnimationFrame(function () { paintQueued = false; paintPending(); });
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
